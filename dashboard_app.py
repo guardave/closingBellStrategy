@@ -35,12 +35,52 @@ def tickers():
     conn.close()
     return tickers.to_json(orient="records")
 
+@app.route('/api/prices/<symbol>')
+def prices(symbol):
+    conn = get_db_connection()
+    # Get last 100 entries for the chart
+    prices = pd.read_sql_query("""
+        SELECT date, open, high, low, close, volume 
+        FROM price_data 
+        WHERE symbol = ? 
+        ORDER BY date ASC
+    """, conn, params=(symbol,))
+    conn.close()
+    return prices.to_json(orient="records")
+
 @app.route('/api/logs')
 def logs():
     conn = get_db_connection()
     logs = pd.read_sql_query("SELECT * FROM sync_logs ORDER BY timestamp DESC LIMIT 100", conn)
     conn.close()
     return logs.to_json(orient="records")
+
+@app.route('/api/sync/<symbol>', methods=['POST'])
+def sync_ticker(symbol):
+    data = request.json
+    force_full = data.get('force_full', False)
+    
+    from data_manager import DataManager
+    dm = DataManager()
+    
+    # Get market from DB
+    conn = get_db_connection()
+    res = conn.execute("SELECT market FROM tickers WHERE symbol = ?", (symbol,)).fetchone()
+    conn.close()
+    
+    if res:
+        dm.sync_ticker(symbol, market=res['market'], force_full=force_full)
+        return jsonify({'status': 'success'})
+    return jsonify({'status': 'error', 'message': 'Ticker not found'}), 404
+
+@app.route('/api/sync_all', methods=['POST'])
+def sync_all():
+    from data_manager import DataManager
+    dm = DataManager()
+    # Run in a separate thread or just simple for this demo
+    # For now, just run a small batch to keep it responsive
+    dm.run_batch_sync(batch_size=10)
+    return jsonify({'status': 'success'})
 
 @app.route('/api/toggle_manual', methods=['POST'])
 def toggle_manual():
